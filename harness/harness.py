@@ -213,6 +213,8 @@ class _Turn(NamedTuple):
     thinking: list[str]
     tool_calls: list[dict[str, Any]]
     total_tokens: int
+    eval_count: int
+    duration_ns: int
 
 
 class _TurnInterrupted(KeyboardInterrupt):
@@ -263,6 +265,8 @@ def _stream_turn(
     thinking: list[str] = []
     tool_calls: list[dict[str, Any]] = []
     total_tokens = 0
+    eval_count = 0
+    duration_ns = 0
 
     # stream=True + iter_lines(): Ollama emits NDJSON, one partial message
     # object per line, finished by a {"done": true} line.
@@ -316,9 +320,11 @@ def _stream_turn(
                 if calls:
                     tool_calls = calls
                 if obj.get("done"):
+                    eval_count = obj.get("eval_count", 0)
                     total_tokens = (
-                        obj.get("prompt_eval_count", 0) + obj.get("eval_count", 0)
+                        obj.get("prompt_eval_count", 0) + eval_count
                     )
+                    duration_ns = obj.get("eval_duration", 0)
                     break
     except KeyboardInterrupt:
         # The user interrupted mid-generation: hand back whatever had already
@@ -326,7 +332,7 @@ def _stream_turn(
         # so the caller can keep it in the transcript instead of discarding the
         # turn.
         raise _TurnInterrupted(
-            _Turn(content, thinking, tool_calls, total_tokens)
+            _Turn(content, thinking, tool_calls, total_tokens, eval_count, duration_ns)
         ) from None
 
     # Close the line the streamed content/thinking left open so the caller's next
@@ -334,7 +340,7 @@ def _stream_turn(
     # here, leaving the caller's "Tokens:" separator as the only blank line.
     if content or thinking:
         print()  # newline so the next prompt starts on a fresh line
-    return _Turn(content, thinking, tool_calls, total_tokens)
+    return _Turn(content, thinking, tool_calls, total_tokens, eval_count, duration_ns)
 
 
 def _invoke_tool(
@@ -705,7 +711,11 @@ def chat(
 
                 committed = True
                 print()
-                print(f"[*] Tokens: {turn.total_tokens}")
+                if turn.duration_ns > 0:
+                    tok_per_sec = turn.eval_count / (turn.duration_ns / 1_000_000_000)
+                    print(f"[*] Tokens: {turn.total_tokens} ({tok_per_sec:.1f} tok/s)")
+                else:
+                    print(f"[*] Tokens: {turn.total_tokens}")
                 print()  # separator after tokens, before the next response
 
                 if turn.tool_calls and call_tool is not None:

@@ -11,3 +11,6 @@ __pycache__/
 
 # Temp files
 tmp/
+
+# macOS
+.DS_Store

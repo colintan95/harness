@@ -192,6 +192,40 @@ def web_search(query: str, max_results: int = 5) -> ToolResult:
     return ToolResult(content=json.dumps(results))
 
 
+# Default cap on how much output a single run_command() call may return.
+# Tool results go back into the conversation on every subsequent turn, so an
+# uncapped command (one that spews megabytes -- e.g. a program printing a
+# buffer of raw bytes forever) can balloon the history past the model's
+# context window and get Ollama to reject the whole request with a 400.  This
+# is the same safety-rail idea as _MAX_IMAGE_BYTES for view_image: a parameter
+# with this default so a caller can raise it when it really needs more.
+_MAX_OUTPUT_CHARS = 30_000   # ~30 KB total (~7.5K tokens) per stream
+_HEAD_CHARS = 20_000         # keep the beginning (banner, first errors)
+_TAIL_CHARS = 10_000         # keep the end (tracebacks, linker errors, summary)
+
+
+def _truncate_output(text: str) -> str:
+    """
+    Cap *text* at _MAX_OUTPUT_CHARS characters, head/tail.
+
+    Text at or under the cap is returned unchanged.  Over-cap text keeps the
+    first _HEAD_CHARS and last _TAIL_CHARS characters with a marker in between
+    saying how much was dropped: the head usually carries the start of the
+    output and the tail usually carries the punchline (a Python traceback or
+    the final error lines live at the end), so keeping both ends preserves
+    what the model actually needs while bounding the payload.
+    """
+    if len(text) <= _MAX_OUTPUT_CHARS:
+        return text
+    dropped = len(text) - _HEAD_CHARS - _TAIL_CHARS
+    marker = (
+        f"\n[... {_MAX_OUTPUT_CHARS} char cap:"
+        f" {dropped} chars truncated,"
+        f" showing first {_HEAD_CHARS} and last {_TAIL_CHARS} ...]\n"
+    )
+    return text[:_HEAD_CHARS] + marker + text[-_TAIL_CHARS:]
+
+
 def _kill_and_drain(proc: subprocess.Popen[str]) -> tuple[str, str]:
     """
     Kill a process's group and drain its output.
@@ -224,7 +258,10 @@ def run_command(command: str, timeout: float = 30.0) -> ToolResult:
     captured ``stdout`` and ``stderr`` text, and an ``error`` field that is
     populated (non-empty) when the command fails to start, times out, or is
     interrupted by the user instead of running to completion -- JSON-
-    serialized into ``content`` (no image).
+    serialized into ``content`` (no image).  Captured stdout/stderr are
+    capped at _MAX_OUTPUT_CHARS characters each (head/tail, with a
+    truncation marker) so a chatty command can't overflow the model's
+    context window.
     """
     # Coerce to float: LLMs sometimes pass numeric args as strings.
     timeout = float(timeout)
@@ -273,8 +310,8 @@ def run_command(command: str, timeout: float = 30.0) -> ToolResult:
             raise ToolInterrupted(
                 ToolResult(content=json.dumps({
                     "exit_code": None,
-                    "stdout": out,
-                    "stderr": err,
+                    "stdout": _truncate_output(out),
+                    "stderr": _truncate_output(err),
                     "error": "interrupted by the user",
                 }))
             )
@@ -285,8 +322,8 @@ def run_command(command: str, timeout: float = 30.0) -> ToolResult:
             out, err = _kill_and_drain(proc)
             return ToolResult(content=json.dumps({
                 "exit_code": None,
-                "stdout": out,
-                "stderr": err,
+                "stdout": _truncate_output(out),
+                "stderr": _truncate_output(err),
                 "error": f"command timed out after {timeout}s",
             }))
         try:
@@ -297,8 +334,8 @@ def run_command(command: str, timeout: float = 30.0) -> ToolResult:
 
     return ToolResult(content=json.dumps({
         "exit_code": proc.returncode,
-        "stdout": out or "",
-        "stderr": err or "",
+        "stdout": _truncate_output(out or ""),
+        "stderr": _truncate_output(err or ""),
         "error": None,
     }))
 

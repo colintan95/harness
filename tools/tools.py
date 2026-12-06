@@ -741,13 +741,15 @@ def add_file(
 # The model-facing tools.  Each entry gets its own manifest definition so
 # the model can call it directly by name.  Control commands
 # (``manifest``, ``shutdown``) do not live here — see :data:`CONTROL`.
+#
+# Note: edit_file, view_file, and add_file are currently disabled — their
+# implementations are kept below, but they are absent from this registry so
+# they are never advertised in the manifest and cannot be dispatched.
+# Re-add the entries here to re-enable them.
 TOOLS: dict[str, Callable[..., Any]] = {
     "web_search": web_search,
     "run_command": run_command,
     "view_image": view_image,
-    "edit_file": edit_file,
-    "view_file": view_file,
-    "add_file": add_file,
 }
 
 

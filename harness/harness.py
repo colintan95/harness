@@ -116,7 +116,7 @@ from remote import (
 # project in the tools server's working directory rather than guessing
 # or searching in unrelated paths.
 
-_DEFAULT_SYSTEM_PROMPT = """If looking for code and files, start in the current working directory"""
+_DEFAULT_SYSTEM_PROMPT = """- If starting from an empty working dir, write the source files and dirs in the working dir directly and not a nested dir"""
 
 # ---------------------------------------------------------------------------
 # Terminal colour helpers

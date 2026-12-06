@@ -226,6 +226,9 @@ class LogConfig:
       session to when the user quits.  A leading ``~`` is expanded to the
       home directory (as with ``SSH_KEY`` / ``VM_SSH_KEY``); when empty --
       the default, i.e. no ``LOG_DIR`` in ``local.env`` -- logging is
-      disabled and nothing is written.
+      disabled and nothing is written.  The harness's ``--log`` CLI flag
+      overrides this: it enables logging for the run even when ``LOG_DIR``
+      is unset (falling back to ``./logs``), and an optional value passed
+      to the flag replaces the directory entirely.
     """
     dir: str = os.path.expanduser(_LOCAL_ENV.get("LOG_DIR", ""))

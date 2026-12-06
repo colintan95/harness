@@ -30,7 +30,7 @@ model continue until it answers.
 Configuration is read from ``env/local.env`` in the project root
 (the parent of the ``harness/`` package).  Copy ``env/local.env.example`` to
 ``env/local.env`` and edit the values.  CLI flags
-override ``local.env`` values.
+(``--key``, ``--model``, ``--log``) override ``local.env`` values.
 
 Connection and model settings are read from ``local.env``.  The remaining
 CLI flags (``--key``) override those settings or carry values
@@ -63,6 +63,12 @@ Examples
 
     # override the model (local.env OLLAMA_MODEL)
     python harness.py --model qwen2.5
+
+    # dump a transcript on quit into LOG_DIR (or ./logs when unset)
+    python harness.py --log
+
+    # dump a transcript on quit into a specific directory
+    python harness.py --log ~/my-logs
 """
 
 from __future__ import annotations
@@ -430,8 +436,9 @@ def _dump_transcript(log_dir: str, messages: Sequence[dict[str, Any]]) -> None:
     Write the chat *messages* (the full transcript) to a timestamped JSON
     file in *log_dir*.
 
-    Logging is opt-in: when *log_dir* is empty -- no ``LOG_DIR`` in
-    ``local.env`` -- this is a no-op.  When it is set the directory is
+    Logging is opt-in -- enabled by ``LOG_DIR`` in ``local.env`` or the
+    ``--log`` CLI flag (see :func:`parse_args`): when *log_dir* is empty,
+    this is a no-op.  When it is set the directory is
     created if it does not exist and the message list is dumped
     (``json.dump``) into a file named with a UTC timestamp, e.g.
     ``chat-20260101-123456Z.json`` (the trailing ``Z`` marks UTC).
@@ -833,6 +840,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                    help="SSH key file (local.env SSH_KEY, optional)")
     p.add_argument("--model", default=None,
                    help="Model name to chat with (local.env OLLAMA_MODEL, default llama3)")
+    p.add_argument("--log", nargs="?", const="", default=None, metavar="DIR",
+                   help="Dump a JSON transcript of the chat on quit.  With no "
+                        "value, writes to LOG_DIR from local.env (or ./logs when "
+                        "LOG_DIR is unset); with a value, writes to that directory "
+                        "instead, overriding LOG_DIR.")
     p.add_argument("dir", nargs="?", default=None,
                    help="Optional starting directory: a sub-directory within "
                         "VM_ROOT_DIR; when given, the tools start there "
@@ -857,6 +869,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     tools_cfg = ToolsConfig()
     log_cfg = LogConfig()
+    # --log turns transcript logging on for this run.  A value given to the
+    # flag overrides LOG_DIR; no value uses LOG_DIR, falling back to ./logs
+    # so --log alone always produces a transcript.
+    if args.log is not None:
+        log_cfg.dir = args.log or log_cfg.dir or "logs"
 
     with OllamaTunnel(ssh_cfg, ollama_cfg) as tunnel:
         tunnel.wait_until_ready()
